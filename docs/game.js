@@ -1,7 +1,7 @@
 const { Engine, Bodies, Body, Composite, Events } = Matter;
 
 const engine = Engine.create();
-engine.gravity.y = 0.7;
+engine.gravity.y = 0.5;
 
 const board = document.getElementById("board");
 const canvas = document.getElementById("physics");
