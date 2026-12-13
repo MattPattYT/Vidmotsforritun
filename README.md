@@ -1,3 +1,5 @@
+###### Matthías Máni Þorsteinsson \- FORR3FV05EU \- Haust 2026 \- Tækniskólinn Háteigsvegi
+
 # Lokaverkefni Viðmótsforritun H2026
 
 # Grunnhugmynd
