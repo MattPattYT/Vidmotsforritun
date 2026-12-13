@@ -30,4 +30,4 @@ https://github.com/user-attachments/assets/44f4a3d8-3ac5-4051-8945-a51d3e8a83c2
 
 ## Útkoman og næstu skref
 
-Það sem er komið virkar vel og er að mestu leyti hvað ég hafði hugsað mér, en næsta skref væri 100% að finna út úr physics þar sem þetta sem ég er með núna er ekki nógu gott, síðan væri hægt að bæta við fleiri borðum, fleiri tegundum af pinnum, betra UI, og betri grafík, þetta sem er komið er samt góður grunnur.
+Það sem er komið virkar vel og er að mestu leyti hvað ég hafði hugsað mér, en næsta skref væri 100% að finna út úr physics þar sem þetta sem ég er með núna er ekki nógu gott, síðan væri hægt að bæta við fleiri borðum, fleiri tegundum af pinnum, hljóði, betra UI, og betri grafík, þetta sem er komið er samt góður grunnur.
