@@ -9,8 +9,8 @@
   <body>
     <main>
       <div class="board" id="board">
-        <img src="background.svg" alt="Pinball playfield" />
-        <canvas id="physics" width="100" height="150" aria-label="Drag the piston down and release to launch the ball"></canvas>
+        <img src="background.svg" />
+        <canvas id="physics" width="100" height="150"></canvas>
         <div class="game-overlay" id="game-overlay">
           <div class="overlay-content">
             <h1 id="overlay-title" hidden></h1>
@@ -20,6 +20,7 @@
       </div>
     </main>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.20.0/matter.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/4.5.0/anime.umd.min.js"></script>
     <script src="game.js"></script>
   </body>
 </html>

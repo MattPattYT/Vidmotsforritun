@@ -1,7 +1,9 @@
+// Set up the physics engine and connect to the page.
 const { Engine, Bodies, Body, Composite, Events } = Matter;
+const { animate } = anime;
 
 const engine = Engine.create();
-engine.gravity.y = 0.5;
+engine.gravity.y = 0.7;
 
 const board = document.getElementById("board");
 const canvas = document.getElementById("physics");
@@ -14,12 +16,23 @@ const channel = { left: 79.39, right: 94.36, top: 71.37, bottom: 144.56 };
 const boardArch = { x: 41.46, y: 36.46, rx: 36.04, ry: 31.04 };
 const mountTrack = { x: 41.5, y: 6.89, rx: 10.22, ry: 8.44 };
 const tinyArcHalfWidth = 3.5;
-const CANNON_LAUNCH_SPEED = 2;
+const CANNON_LAUNCH_SPEED = 3.6;
 let cannonAngle = Math.PI / 2;
 let ballsLeft = 10;
 let gameState = "ready";
+const pistonX = 86.985;
 const pistonStartY = 115.94;
-const piston = Bodies.rectangle(86.985, pistonStartY, 11.23, 6.81, {
+const pistonWidth = 11.23;
+const pistonHeight = 6.81;
+const pistonOrbitRadius = 2.05;
+const pistonOrbit = { angle: 0 };
+animate(pistonOrbit, {
+  angle: Math.PI * 2,
+  duration: 2400,
+  ease: "linear",
+  loop: true
+});
+const piston = Bodies.rectangle(pistonX, pistonStartY, pistonWidth, pistonHeight, {
   density: 0.004,
   friction: 0.8,
   restitution: 0,
@@ -28,23 +41,40 @@ const piston = Bodies.rectangle(86.985, pistonStartY, 11.23, 6.81, {
 });
 const pegRadius = 2.25;
 const ballRadius = 1.6;
-let ball = null;
 const cannonBalls = [];
 const cannonBallMotion = new Map();
+const trailParticles = [];
 const SHOT_STUCK_TIME = 3000;
 
+// Create and animate a fading trail particle.
+function addTrailParticle(x, y) {
+  const particle = { x, y, radius: 1.1, opacity: 0.22 };
+  trailParticles.push(particle);
+  animate(particle, {
+    radius: 0.05,
+    opacity: 0,
+    duration: 320,
+    ease: "linear",
+    onComplete: () => {
+      const index = trailParticles.indexOf(particle);
+      if (index !== -1) trailParticles.splice(index, 1);
+    }
+  });
+}
+
+// Create the ball that starts on the piston.
 function createLauncherBall() {
-  const pistonTop = piston.position.y - 6.81 / 2;
-  const ballStartY = pistonTop - 15;
-  return Bodies.circle(86.985, ballStartY, ballRadius, {
+  const ballStartY = piston.position.y - pistonHeight / 2 - 15;
+  return Bodies.circle(pistonX, ballStartY, ballRadius, {
     density: 0.0005,
     friction: 0,
     restitution: 0.1
   });
 }
 
-ball = createLauncherBall();
+let ball = createLauncherBall();
 
+// Build the solid board walls and curved arch.
 const wallThickness = 1;
 const walls = [
   Bodies.rectangle(channel.left, (channel.top + channel.bottom) / 2, wallThickness, channel.bottom - channel.top),
@@ -79,6 +109,7 @@ for (let i = 0; i < archSegmentCount; i++) {
 walls.push(...archSegments);
 walls.forEach((wall) => Body.setStatic(wall, true));
 
+// Create the centered, alternating peg rows.
 const pegStates = [];
 const pegStateByBodyId = new Map();
 const evenRowX = [13, 21, 29, 37, 45, 53, 61, 69];
@@ -86,13 +117,13 @@ const oddRowX = [17, 25, 33, 41, 49, 57, 65];
 for (let row = 0; row < 10; row++) {
   const xs = row % 2 === 0 ? evenRowX : oddRowX;
   for (const x of xs) {
-    const body = Bodies.circle(x, 47 + row * 9.2, pegRadius, {
-      label: "peg",
+    const y = 47 + row * 9.2;
+    const body = Bodies.circle(x, y, pegRadius, {
       friction: 0,
       restitution: 0.96
     });
     Body.setStatic(body, true);
-    const peg = { body, x, y: 47 + row * 9.2, lit: false, active: true };
+    const peg = { body, x, y, lit: false, active: true };
     pegStates.push(peg);
     pegStateByBodyId.set(body.id, peg);
   }
@@ -100,19 +131,23 @@ for (let row = 0; row < 10; row++) {
 
 Composite.add(engine.world, [...walls, piston, ball, ...pegStates.map((peg) => peg.body)]);
 
+// Light a peg when a ball hits it.
 Events.on(engine, "collisionStart", (event) => {
   for (const pair of event.pairs) {
-    const pegA = pegStateByBodyId.get(pair.bodyA.id);
-    const pegB = pegStateByBodyId.get(pair.bodyB.id);
-    if (pegA?.active) pegA.lit = true;
-    if (pegB?.active) pegB.lit = true;
+    const peg = pegStateByBodyId.get(pair.bodyA.id) || pegStateByBodyId.get(pair.bodyB.id);
+    if (peg?.active) peg.lit = true;
   }
 });
 
-let dragging = false;
+// Track separate touch or mouse pointers for the piston and cannon.
+let pistonPointerId = null;
+let cannonPointerId = null;
+let cannonHoldTimer = null;
+let cannonHoldPoint = null;
 let previousTime = 0;
 let pegClear = null;
 
+// Convert pointer positions from the screen to board coordinates.
 function pointerPosition(event) {
   const rect = board.getBoundingClientRect();
   return {
@@ -121,6 +156,7 @@ function pointerPosition(event) {
   };
 }
 
+// Find points on the cannon's curved track.
 function pointOnTrack(angle) {
   return {
     x: mountTrack.x + mountTrack.rx * Math.cos(angle),
@@ -128,6 +164,7 @@ function pointOnTrack(angle) {
   };
 }
 
+// Fire a ball in the cannon's current direction.
 function fireCannonBall() {
   const start = pointOnTrack(cannonAngle);
   let directionX = Math.cos(cannonAngle) / mountTrack.rx;
@@ -151,12 +188,15 @@ function fireCannonBall() {
   cannonBallMotion.set(shot.id, {
     x: shot.position.x,
     y: shot.position.y,
+    trailX: shot.position.x,
+    trailY: shot.position.y,
     lastMovedAt: performance.now(),
     pegClearStarted: false
   });
   Composite.add(engine.world, shot);
 }
 
+// Point the cannon toward a place on the board.
 function aimAt(point) {
   const dx = point.x - mountTrack.x;
   const dy = point.y - mountTrack.y;
@@ -174,6 +214,7 @@ function aimAt(point) {
   cannonAngle = Math.max(endMargin, Math.min(Math.PI - endMargin, angle));
 }
 
+// Draw the small semicircle that moves with the cannon.
 function drawTinyArc(angle, halfWidth) {
   const left = pointOnTrack(angle + halfWidth / mountTrack.rx);
   const right = pointOnTrack(angle - halfWidth / mountTrack.rx);
@@ -197,78 +238,98 @@ function drawTinyArc(angle, halfWidth) {
   context.stroke();
 }
 
+// Handle mouse and touch input for both controls.
 canvas.addEventListener("pointerdown", (event) => {
   const point = pointerPosition(event);
+  canvas.setPointerCapture(event.pointerId);
+
   if (Math.abs(point.x - piston.position.x) < 8 && Math.abs(point.y - piston.position.y) < 9) {
-    dragging = true;
-    Body.setStatic(piston, true);
-    canvas.setPointerCapture(event.pointerId);
-  } else {
+    if (pistonPointerId === null) {
+      pistonPointerId = event.pointerId;
+      Body.setStatic(piston, true);
+    }
+  } else if (cannonPointerId === null) {
     aimAt(point);
+    cannonPointerId = event.pointerId;
+    cannonHoldPoint = point;
+    cannonHoldTimer = window.setTimeout(() => {
+      if (cannonPointerId === event.pointerId) {
+        cannonHoldTimer = null;
+        aimAt(cannonHoldPoint);
+      }
+    }, 1000);
   }
 });
 
 canvas.addEventListener("pointermove", (event) => {
-  if (!dragging) return;
   const point = pointerPosition(event);
-  const y = Math.max(pistonStartY, Math.min(136, point.y));
-  Body.setPosition(piston, { x: 86.985, y });
-  Body.setVelocity(piston, { x: 0, y: 0 });
+  if (event.pointerId === pistonPointerId) {
+    const y = Math.max(pistonStartY, Math.min(136, point.y));
+    Body.setPosition(piston, { x: pistonX, y });
+    Body.setVelocity(piston, { x: 0, y: 0 });
+  } else if (cannonPointerId === event.pointerId) {
+    cannonHoldPoint = point;
+    if (cannonHoldTimer === null) aimAt(point);
+  }
 });
 
-function releasePiston() {
-  if (!dragging) return;
-  const compression = piston.position.y - pistonStartY;
-  dragging = false;
-  Body.setStatic(piston, false);
-  const launchSpeed = compression > 1 ? Math.min(8, 2 + compression * 0.3) : 0;
-  Body.setVelocity(piston, { x: 0, y: -launchSpeed });
+function releasePointer(event) {
+  if (pistonPointerId === event.pointerId) {
+    const compression = piston.position.y - pistonStartY;
+    pistonPointerId = null;
+    Body.setStatic(piston, false);
+    const launchSpeed = compression > 1 ? Math.min(8, 2 + compression * 0.3) : 0;
+    Body.setVelocity(piston, { x: 0, y: -launchSpeed });
+    return;
+  }
+  if (cannonPointerId !== event.pointerId) return;
+
+  if (cannonHoldTimer !== null) {
+    clearTimeout(cannonHoldTimer);
+    aimAt(cannonHoldPoint);
+  }
+  cannonHoldTimer = null;
+  cannonPointerId = null;
+  cannonHoldPoint = null;
 }
 
-canvas.addEventListener("pointerup", releasePiston);
-canvas.addEventListener("pointercancel", releasePiston);
+canvas.addEventListener("pointerup", releasePointer);
+canvas.addEventListener("pointercancel", releasePointer);
+
+// Draw filled circles used by the pegs, balls, and trail.
+function drawCircle(x, y, radius, color) {
+  context.beginPath();
+  context.arc(x, y, radius, 0, Math.PI * 2);
+  context.fillStyle = color;
+  context.fill();
+}
 
 function drawPeg(peg) {
   if (!peg.active) return;
 
   context.save();
-  context.beginPath();
-  context.arc(peg.x, peg.y, pegRadius + 0.2, 0, Math.PI * 2);
-  context.fillStyle = "#07142f";
-  context.fill();
-
-  context.beginPath();
-  context.arc(peg.x, peg.y, pegRadius - 0.17, 0, Math.PI * 2);
-  context.fillStyle = "#79bdff";
-  context.fill();
-
-  context.beginPath();
-  context.arc(peg.x, peg.y, pegRadius - 0.7, 0, Math.PI * 2);
-  context.fillStyle = "#133875";
-  context.fill();
+  drawCircle(peg.x, peg.y, pegRadius + 0.2, "#07142f");
+  drawCircle(peg.x, peg.y, pegRadius - 0.17, "#79bdff");
+  drawCircle(peg.x, peg.y, pegRadius - 0.7, "#133875");
 
   if (peg.lit) {
     context.shadowColor = "#83edff";
     context.shadowBlur = 3;
-    context.beginPath();
-  context.arc(peg.x, peg.y, pegRadius * 0.42, 0, Math.PI * 2);
-    context.fillStyle = "#c4fbff";
-    context.fill();
+    drawCircle(peg.x, peg.y, pegRadius * 0.42, "#c4fbff");
   } else {
-    context.beginPath();
-    context.arc(peg.x - 0.55, peg.y - 0.6, 0.42, 0, Math.PI * 2);
-    context.fillStyle = "#b7e3ff";
-    context.fill();
+    drawCircle(peg.x - 0.55, peg.y - 0.6, 0.42, "#b7e3ff");
   }
   context.restore();
 }
 
+// Start clearing hit pegs after a ball finishes its turn.
 function startPegClear(time) {
   if (!pegClear) {
     pegClear = { index: 0, nextAt: time };
   }
 }
 
+// Remove hit pegs in order, then decide what happens next.
 function updatePegClear(time) {
   if (!pegClear || time < pegClear.nextAt) return;
 
@@ -295,6 +356,7 @@ function updatePegClear(time) {
   }
 }
 
+// Show the win or loss message and prepare the replay button.
 function showEndOverlay(message) {
   gameState = "ended";
   overlayTitle.textContent = message;
@@ -303,15 +365,18 @@ function showEndOverlay(message) {
   gameOverlay.hidden = false;
 }
 
+// Hide the start screen and begin the game.
 function startGame() {
   gameState = "playing";
   gameOverlay.hidden = true;
 }
 
+// Reset the board and start a new game.
 function restartGame() {
   cannonBalls.forEach((shot) => Composite.remove(engine.world, shot));
   cannonBalls.length = 0;
   cannonBallMotion.clear();
+  trailParticles.length = 0;
 
   if (ball) Composite.remove(engine.world, ball);
   for (const peg of pegStates) {
@@ -322,7 +387,7 @@ function restartGame() {
   Composite.add(engine.world, pegStates.map((peg) => peg.body));
 
   Body.setStatic(piston, false);
-  Body.setPosition(piston, { x: 86.985, y: pistonStartY });
+  Body.setPosition(piston, { x: pistonX, y: pistonStartY });
   Body.setVelocity(piston, { x: 0, y: 0 });
   Body.setAngle(piston, 0);
   Body.setAngularVelocity(piston, 0);
@@ -330,12 +395,18 @@ function restartGame() {
   Composite.add(engine.world, ball);
 
   ballsLeft = 10;
+  cannonAngle = Math.PI / 2;
   pegClear = null;
-  dragging = false;
+  pistonPointerId = null;
+  if (cannonHoldTimer !== null) clearTimeout(cannonHoldTimer);
+  cannonHoldTimer = null;
+  cannonPointerId = null;
+  cannonHoldPoint = null;
   previousTime = 0;
   startGame();
 }
 
+// Start a round or replay it when the button is pressed.
 overlayButton.addEventListener("click", () => {
   if (gameState === "ready") {
     overlayTitle.hidden = true;
@@ -345,6 +416,7 @@ overlayButton.addEventListener("click", () => {
   }
 });
 
+// Draw the board, physics objects, and animated details.
 function draw() {
   const rect = canvas.getBoundingClientRect();
   const pixelRatio = window.devicePixelRatio || 1;
@@ -367,8 +439,8 @@ function draw() {
   context.lineWidth = 1;
   context.strokeRect(channel.left, channel.top, channel.right - channel.left, channel.bottom - channel.top);
 
-  const top = piston.position.y + 3.405;
-  const center = 86.985;
+  const top = piston.position.y + pistonHeight / 2;
+  const center = pistonX;
   const turns = 7;
   const step = (channel.bottom - top) / (turns * 2 + 1);
   let previousX = center;
@@ -392,13 +464,34 @@ function draw() {
   );
   context.stroke();
 
-  context.strokeRect(piston.position.x - 11.23 / 2, piston.position.y - 6.81 / 2, 11.23, 6.81);
+  context.strokeRect(piston.position.x - pistonWidth / 2, piston.position.y - pistonHeight / 2, pistonWidth, pistonHeight);
   context.beginPath();
   context.arc(piston.position.x, piston.position.y, 1.55, 0, Math.PI * 2);
   context.stroke();
 
+  context.beginPath();
+  context.arc(piston.position.x, piston.position.y, pistonOrbitRadius, 0, Math.PI * 2);
+  context.strokeStyle = "#ff3030";
+  context.lineWidth = 0.25;
+  context.stroke();
+
+  context.beginPath();
+  context.arc(
+    piston.position.x + Math.cos(pistonOrbit.angle) * pistonOrbitRadius,
+    piston.position.y + Math.sin(pistonOrbit.angle) * pistonOrbitRadius,
+    0.5,
+    0,
+    Math.PI * 2
+  );
+  context.fillStyle = "#ff3030";
+  context.fill();
+
   for (const peg of pegStates) {
     drawPeg(peg);
+  }
+
+  for (const particle of trailParticles) {
+    drawCircle(particle.x, particle.y, particle.radius, `rgba(255, 255, 255, ${particle.opacity})`);
   }
 
   if (ball) {
@@ -406,18 +499,12 @@ function draw() {
     context.beginPath();
     context.rect(channel.left, channel.top, channel.right - channel.left, channel.bottom - channel.top);
     context.clip();
-    context.beginPath();
-    context.arc(ball.position.x, ball.position.y, ballRadius, 0, Math.PI * 2);
-    context.fillStyle = "#fff";
-    context.fill();
+    drawCircle(ball.position.x, ball.position.y, ballRadius, "#fff");
     context.restore();
   }
 
   for (const shot of cannonBalls) {
-    context.beginPath();
-    context.arc(shot.position.x, shot.position.y, ballRadius, 0, Math.PI * 2);
-    context.fillStyle = "#fff";
-    context.fill();
+    drawCircle(shot.position.x, shot.position.y, ballRadius, "#fff");
   }
 
   context.strokeStyle = "#fff";
@@ -434,40 +521,50 @@ function draw() {
   context.fillText(String(ballsLeft), 83.875, 15.97);
 }
 
+// Update physics and redraw the game on every frame.
 function frame(time) {
   if (gameState === "playing") {
     const delta = previousTime ? Math.min(time - previousTime, 1000 / 60) : 1000 / 60;
     previousTime = time;
-
     const substeps = 4;
     const stepDelta = delta / substeps;
     for (let i = 0; i < substeps; i++) {
-      if (!dragging && piston.position.y > pistonStartY) {
+      if (pistonPointerId === null && piston.position.y > pistonStartY) {
         const compression = piston.position.y - pistonStartY;
         const springForce = compression * 0.00149;
         const dampingForce = Math.max(0, piston.velocity.y) * 0.0039;
         piston.force.y -= (springForce + dampingForce) * piston.mass;
       }
 
-      Body.setPosition(piston, { x: 86.985, y: piston.position.y });
+      Body.setPosition(piston, { x: pistonX, y: piston.position.y });
       Body.setAngle(piston, 0);
       Body.setAngularVelocity(piston, 0);
 
       Engine.update(engine, stepDelta);
 
+      for (const shot of cannonBalls) {
+        const motion = cannonBallMotion.get(shot.id);
+        const distance = Math.hypot(shot.position.x - motion.trailX, shot.position.y - motion.trailY);
+        if (distance > 0.45) {
+          addTrailParticle(shot.position.x, shot.position.y);
+          motion.trailX = shot.position.x;
+          motion.trailY = shot.position.y;
+        }
+      }
+
       if (ball && ball.velocity.y < -5.8) {
         Body.setVelocity(ball, { x: 0, y: -5.8 });
       }
 
-      if (!dragging && piston.position.y < pistonStartY) {
-        Body.setPosition(piston, { x: 86.985, y: pistonStartY });
+      if (pistonPointerId === null && piston.position.y < pistonStartY) {
+        Body.setPosition(piston, { x: pistonX, y: pistonStartY });
         Body.setVelocity(piston, { x: 0, y: 0 });
       }
     }
 
     const restingY = pistonStartY + 0.67;
-    if (!dragging && Math.abs(piston.position.y - restingY) < 0.2 && Math.abs(piston.velocity.y) < 0.2) {
-      Body.setPosition(piston, { x: 86.985, y: restingY });
+    if (pistonPointerId === null && Math.abs(piston.position.y - restingY) < 0.2 && Math.abs(piston.velocity.y) < 0.2) {
+      Body.setPosition(piston, { x: pistonX, y: restingY });
       Body.setVelocity(piston, { x: 0, y: 0 });
     }
 

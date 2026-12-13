@@ -31,10 +31,6 @@ main {
   height: 100%;
 }
 
-.board img {
-  object-fit: contain;
-}
-
 .board canvas {
   touch-action: none;
 }
